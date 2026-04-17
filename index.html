@@ -1,503 +1,561 @@
-import React, { useState, useEffect } from 'react';
-import { Sparkles, ArrowRight, User, Users, RefreshCw, Bookmark, Search, Edit3, CheckSquare, Crown, Cloud, Key } from 'lucide-react';
-
-// --- Firebase 雲端資料庫設定 ---
-import { initializeApp } from 'firebase/app';
-import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
-import { getFirestore, collection, doc, setDoc, onSnapshot } from 'firebase/firestore';
-
-const firebaseConfigStr = typeof __firebase_config !== 'undefined' ? __firebase_config : "{}";
-let app, auth, db;
-try {
-  app = initializeApp(JSON.parse(firebaseConfigStr));
-  auth = getAuth(app);
-  db = getFirestore(app);
-} catch (e) {
-  console.error("Firebase 初始化失敗", e);
-}
-const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-
-// --- 角色設定 ---
-const ROLES = {
-  RED: { id: 'RED', color: 'bg-red-700', text: 'text-red-700', border: 'border-red-200', bgLight: 'bg-red-50', name: '帥旗：統帥與軍師', desc: '具備大局觀，善於統籌。適合擔任：統籌與主筆 (角色一)', icon: Crown },
-  GREEN: { id: 'GREEN', color: 'bg-emerald-700', text: 'text-emerald-700', border: 'border-emerald-200', bgLight: 'bg-emerald-50', name: '羅盤：探路客與斥候', desc: '好奇心強，挖掘細節。適合擔任：一手史料考證員 (角色二)', icon: Search },
-  BLUE: { id: 'BLUE', color: 'bg-blue-700', text: 'text-blue-700', border: 'border-blue-200', bgLight: 'bg-blue-50', name: '算盤：謀士與帳房', desc: '邏輯清晰，歸納總結。適合擔任：二手文獻分析師 (角色三)', icon: Bookmark },
-  ORANGE: { id: 'ORANGE', color: 'bg-orange-600', text: 'text-orange-600', border: 'border-orange-200', bgLight: 'bg-orange-50', name: '驚堂木：說書人與史官', desc: '文筆極佳，擅長論述。適合擔任：核心論點撰稿員 (角色四)', icon: Edit3 },
-  PURPLE: { id: 'PURPLE', color: 'bg-purple-700', text: 'text-purple-700', border: 'border-purple-200', bgLight: 'bg-purple-50', name: '戒尺：法家與御史', desc: '細心嚴謹，不容錯誤。適合擔任：學術校對與排版總監 (角色五)', icon: CheckSquare }
-};
-
-// --- 香港中學用語修訂版題庫 ---
-const QUESTIONS = [
-  {
-    question: "【情境一】穿越大唐：你突然穿越到唐代長安，身上只有十文錢，你會先做什麼？",
-    options: [
-      { text: "找一個制高點觀察地形，思考長遠生計。", role: 'RED' },
-      { text: "去舊書攤或當鋪尋找有沒有值錢的古籍。", role: 'GREEN' },
-      { text: "去茶館聽人議論，快速打探當下的政局情報。", role: 'BLUE' },
-      { text: "買塊驚堂木，在街頭說書賺取第一桶金。", role: 'ORANGE' },
-      { text: "把十文錢仔細藏好，並記錄下今天的開支。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境二】出使西域：如果皇帝派你們團隊出使西域，你覺得自己最適合擔當什麼任務？",
-    options: [
-      { text: "拿著通關文牒，負責與各國君主交涉的使臣。", role: 'RED' },
-      { text: "走在最前面探路，尋找隱密水源與綠洲的斥候。", role: 'GREEN' },
-      { text: "負責管理團隊輜重，精打細算的帳房先生。", role: 'BLUE' },
-      { text: "負責記錄沿途風土人情，編寫《西域記》的書記官。", role: 'ORANGE' },
-      { text: "負責每天檢查駱駝裝備，確保物資無缺的後勤。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境三】破解奇案：長安城發生了一宗懸案，作為大理寺少卿，你習慣從哪裡著手？",
-    options: [
-      { text: "召集所有捕快，分配搜查任務並掌控全局。", role: 'RED' },
-      { text: "親自前往案發現場，仔細尋找一絲一毫的蛛絲馬跡。", role: 'GREEN' },
-      { text: "翻閱過去十年的卷宗，尋找相似手法的舊案。", role: 'BLUE' },
-      { text: "根據現有線索，推理並完整寫下犯案過程的奏摺。", role: 'ORANGE' },
-      { text: "反覆核對證人口供的先後次序，找出邏輯上的微小矛盾。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境四】古籍修復：在皇家藏書閣發現一本殘缺不全的孤本，你會選擇做什麼？",
-    options: [
-      { text: "決定修復計劃的優先順序，協調各部門合作。", role: 'RED' },
-      { text: "前往深山古剎尋找可能留存的另一半殘卷。", role: 'GREEN' },
-      { text: "查閱其他學者對這本書的評論與引用。", role: 'BLUE' },
-      { text: "為這本書寫一篇精彩的導言，介紹它的學術價值。", role: 'ORANGE' },
-      { text: "一字一句核對殘卷上的避諱字與錯別字。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境五】籌辦雅集：你要舉辦一場以「古代遊戲」為主題的文人雅集，你會主導哪個環節？",
-    options: [
-      { text: "發送英雄帖，決定聚會的整體流程與主題。", role: 'RED' },
-      { text: "四處蒐羅最罕見、最古老的古代棋具供賓客把玩。", role: 'GREEN' },
-      { text: "分析各個遊戲的歷史演變，整理成一套遊戲名錄。", role: 'BLUE' },
-      { text: "在宴席上向賓客引經據典地講述每個遊戲的故事。", role: 'ORANGE' },
-      { text: "確保場地佈置、茶水供應、活動時間準確無誤。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境六】太學爭執：團隊中兩位門客因為對某個歷史事件的解讀不同而發生爭論，你會？",
-    options: [
-      { text: "制止爭吵，提醒大家以大局為重，並做出最終裁決。", role: 'RED' },
-      { text: "親自跑一趟藏書閣，找出最原始的史料來證明誰對誰錯。", role: 'GREEN' },
-      { text: "客觀分析兩人的觀點，梳理邏輯以尋找共識。", role: 'BLUE' },
-      { text: "將兩人的觀點融合，寫成一篇兼論雙方優缺點的文章。", role: 'ORANGE' },
-      { text: "翻出太學的辯論制度，要求他們按規矩逐一發言。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境七】科舉死線：明天就是繳交科舉試卷的死線（Deadline），但時間不夠了，你優先搶救什麼？",
-    options: [
-      { text: "重新分配剩下時間，果斷放棄次要部分，保住主結構。", role: 'RED' },
-      { text: "堅持鑽研那一個尚未找到完美證據的關鍵史料。", role: 'GREEN' },
-      { text: "把現有零散的資料快速歸納成幾個有邏輯的要點。", role: 'BLUE' },
-      { text: "全力修飾已經寫好的段落，確保文筆優美、氣勢磅礴。", role: 'ORANGE' },
-      { text: "檢查已經完成的部分有沒有錯別字和犯了皇室避諱。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境八】編纂四庫：面對成千上萬卷雜亂無章的《四庫全書》草稿，你的第一反應是？",
-    options: [
-      { text: "制定分類標準，指揮數百名書生分頭工作。", role: 'RED' },
-      { text: "興奮地在草稿堆中尋找被世人遺忘的奇書孤本。", role: 'GREEN' },
-      { text: "建立一套索引目錄系統，釐清各書之間的關聯。", role: 'BLUE' },
-      { text: "為這些草稿潤飾，將晦澀的文字改寫得通俗易懂。", role: 'ORANGE' },
-      { text: "制定嚴格的校對排版格式，確保每一頁字數行距統一。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境九】面聖奏對：你們的小組終於要向皇帝（評判）匯報研究成果，你最擅長？",
-    options: [
-      { text: "作為主講人，自信淡定地匯報團隊的整體策略與價值。", role: 'RED' },
-      { text: "展示團隊千辛萬苦考證出來的罕見出土文物與圖鑑。", role: 'GREEN' },
-      { text: "用清晰的數據與圖表，有條理地證明前人觀點的錯誤。", role: 'BLUE' },
-      { text: "用極具感染力的演講技巧，將歷史故事講得引人入勝。", role: 'ORANGE' },
-      { text: "確保呈上去的奏摺完美無瑕，格式完全符合皇家最高規範。", role: 'PURPLE' }
-    ]
-  },
-  {
-    question: "【情境十】修史之志：這次參加《理大青年史學獎》，對你來說最大的成就感來源是？",
-    options: [
-      { text: "帶領團隊克服萬難，最終拿下一份榮耀。", role: 'RED' },
-      { text: "發現了一個連老師或維基百科都不知道的冷門史實。", role: 'GREEN' },
-      { text: "學會了像大學生一樣使用資料庫，看懂專業的學術論文。", role: 'BLUE' },
-      { text: "寫出了一篇連自己都覺得文筆流暢、論述精彩的文章。", role: 'ORANGE' },
-      { text: "交出了一份排版完美、註釋格式零失誤的專業文獻。", role: 'PURPLE' }
-    ]
-  }
-];
-
-export default function App() {
-  const [step, setStep] = useState('intro');
-  const [classCode, setClassCode] = useState('');
-  const [userName, setUserName] = useState('');
-  const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [scores, setScores] = useState({ RED: 0, GREEN: 0, BLUE: 0, ORANGE: 0, PURPLE: 0 });
-  const [userRole, setUserRole] = useState(null);
-  
-  // Firebase 雲端狀態
-  const [authUser, setAuthUser] = useState(null);
-  const [classResults, setClassResults] = useState([]);
-  const [isSyncing, setIsSyncing] = useState(false);
-
-  // 初始化 Firebase 驗證
-  useEffect(() => {
-    if (!auth) return;
-    const initAuth = async () => {
-      try {
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
-      } catch (error) {
-        console.error("登入失敗:", error);
-      }
-    };
-    initAuth();
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>理大青年史學獎：英雄帖分組器</title>
     
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      setAuthUser(user);
-    });
-    return () => unsubscribe();
-  }, []);
-
-  // 實時監聽指定「班別代碼」的資料
-  useEffect(() => {
-    if (!authUser || !db || !classCode.trim() || step === 'test') return;
+    <!-- 引入 Tailwind CSS 處理排版 -->
+    <script src="https://cdn.tailwindcss.com"></script>
     
-    // 核心邏輯：將 classCode 加入到 Collection 路徑中，實現資料分流
-    const safeClassCode = classCode.trim().toUpperCase();
-    const collectionName = `studentResults_${safeClassCode}`;
-    const resultsRef = collection(db, 'artifacts', appId, 'public', 'data', collectionName);
+    <!-- 引入 React 與 ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
     
-    const unsubscribe = onSnapshot(resultsRef, (snapshot) => {
-      const results = [];
-      snapshot.forEach((doc) => {
-        results.push(doc.data());
-      });
-      // 依時間排序
-      results.sort((a, b) => a.timestamp - b.timestamp);
-      setClassResults(results);
-    }, (error) => {
-      console.error("讀取雲端資料失敗:", error);
-    });
-    return () => unsubscribe();
-  }, [authUser, classCode, step]);
+    <!-- 引入 Babel 讓瀏覽器能即時讀懂 React (JSX) 語法 -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- 引入 FontAwesome 圖示庫 -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body>
+    <div id="root"></div>
 
-  const getShuffledOptions = (options) => {
-    return [...options].sort(() => Math.random() - 0.5);
-  };
+    <!-- 注意：這裡必須加上 type="text/babel" data-type="module" -->
+    <script type="text/babel" data-type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
-  const startTest = () => {
-    if (classCode.trim() === '') {
-      alert("請先輸入【班別代碼】，確保資料不會與其他班級混淆！");
-      return;
-    }
-    if (userName.trim() === '') {
-      alert("請填寫您的【生員姓名】！");
-      return;
-    }
-    setStep('test');
-    setCurrentQuestion(0);
-    setScores({ RED: 0, GREEN: 0, BLUE: 0, ORANGE: 0, PURPLE: 0 });
-  };
+        const { useState, useEffect } = React;
 
-  const viewClassBoard = () => {
-    if (classCode.trim() === '') {
-      alert("老師，請先輸入您要查看的【班別代碼】！");
-      return;
-    }
-    setStep('groupView');
-  };
+        // ==========================================
+        // 🔴 老師請注意：Firebase 雲端同步設定區 🔴
+        // 若要放到 GitHub Pages 讓全班 iPad 同步連線，請申請免費的 Firebase 專案，
+        // 並將您的 config 貼在下方的大括號內。
+        // （若保持空白，系統會自動啟動「單機測試模式」，依然能玩但無法跨 iPad 同步）
+        // ==========================================
+        const firebaseConfig = {
+            // apiKey: "填寫您的 apiKey",
+            // authDomain: "填寫您的 authDomain",
+            // projectId: "填寫您的 projectId",
+            // storageBucket: "填寫您的 storageBucket",
+            // messagingSenderId: "填寫您的 messagingSenderId",
+            // appId: "填寫您的 appId"
+        };
 
-  const handleAnswer = async (role) => {
-    const newScores = { ...scores, [role]: scores[role] + 1 };
-    setScores(newScores);
+        const APP_ID = "poly-u-history-game";
+        let app, auth, db;
+        let isCloudEnabled = false;
 
-    if (currentQuestion < QUESTIONS.length - 1) {
-      setCurrentQuestion(currentQuestion + 1);
-    } else {
-      let maxRole = 'RED';
-      let maxScore = 0;
-      Object.keys(newScores).forEach(r => {
-        if (newScores[r] > maxScore) {
-          maxScore = newScores[r];
-          maxRole = r;
-        } else if (newScores[r] === maxScore) {
-          if (Math.random() > 0.5) maxRole = r;
+        // 檢查是否有填寫 Firebase 設定
+        if (firebaseConfig && Object.keys(firebaseConfig).length > 0 && firebaseConfig.apiKey) {
+            try {
+                app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+                isCloudEnabled = true;
+            } catch (e) {
+                console.error("Firebase 初始化失敗", e);
+            }
         }
-      });
-      
-      const resultRole = ROLES[maxRole];
-      setUserRole(resultRole);
-      
-      if (authUser && db) {
-        setIsSyncing(true);
-        try {
-          const safeClassCode = classCode.trim().toUpperCase();
-          const collectionName = `studentResults_${safeClassCode}`;
-          const safeDocId = userName.trim(); 
-          const docRef = doc(db, 'artifacts', appId, 'public', 'data', collectionName, safeDocId);
-          
-          await setDoc(docRef, {
-            name: safeDocId,
-            roleId: maxRole,
-            timestamp: Date.now()
-          });
-        } catch (error) {
-          console.error("上傳成績失敗:", error);
-        }
-        setIsSyncing(false);
-      }
-      setStep('result');
-    }
-  };
 
-  const resetTest = () => {
-    setUserName('');
-    setStep('intro');
-  };
+        // --- 角色設定 ---
+        const ROLES = {
+            RED: { id: 'RED', color: 'bg-red-700', text: 'text-red-700', border: 'border-red-200', bgLight: 'bg-red-50', name: '帥旗：統帥與軍師', desc: '具備大局觀，善於統籌。適合擔任：統籌與主筆 (角色一)', iconClass: 'fa-solid fa-crown' },
+            GREEN: { id: 'GREEN', color: 'bg-emerald-700', text: 'text-emerald-700', border: 'border-emerald-200', bgLight: 'bg-emerald-50', name: '羅盤：探路客與斥候', desc: '好奇心強，挖掘細節。適合擔任：一手史料考證員 (角色二)', iconClass: 'fa-solid fa-magnifying-glass' },
+            BLUE: { id: 'BLUE', color: 'bg-blue-700', text: 'text-blue-700', border: 'border-blue-200', bgLight: 'bg-blue-50', name: '算盤：謀士與帳房', desc: '邏輯清晰，歸納總結。適合擔任：二手文獻分析師 (角色三)', iconClass: 'fa-solid fa-book-bookmark' },
+            ORANGE: { id: 'ORANGE', color: 'bg-orange-600', text: 'text-orange-600', border: 'border-orange-200', bgLight: 'bg-orange-50', name: '驚堂木：說書人與史官', desc: '文筆極佳，擅長論述。適合擔任：核心論點撰稿員 (角色四)', iconClass: 'fa-solid fa-pen-nib' },
+            PURPLE: { id: 'PURPLE', color: 'bg-purple-700', text: 'text-purple-700', border: 'border-purple-200', bgLight: 'bg-purple-50', name: '戒尺：法家與御史', desc: '細心嚴謹，不容錯誤。適合擔任：學術校對與排版總監 (角色五)', iconClass: 'fa-solid fa-square-check' }
+        };
 
-  const renderIntro = () => (
-    <div className="text-center animate-fade-in">
-      <div className="inline-flex items-center justify-center p-4 bg-stone-800 text-stone-100 rounded-full mb-6 shadow-xl relative">
-        <Sparkles size={40} />
-        <div className="absolute -top-2 -right-2 bg-emerald-500 text-white text-[10px] px-2 py-1 rounded-full font-bold shadow animate-pulse flex items-center">
-          <Cloud size={10} className="mr-1" /> 雲端連線中
-        </div>
-      </div>
-      <h1 className="text-4xl md:text-5xl font-bold tracking-wider text-stone-800 mb-4" style={{ fontFamily: '"Kaiti", "STKaiti", serif' }}>
-        理大青年史學獎：英雄帖
-      </h1>
-      <p className="text-stone-600 text-lg mb-8 max-w-xl mx-auto leading-relaxed">
-        寫作歷史論文需要團隊合作。請輸入您的班別代碼與姓名，完成測驗後，您的專屬印記將會同步至該班級的實時榜單。
-      </p>
-      
-      <div className="max-w-md mx-auto bg-white p-6 rounded-xl shadow-md border border-stone-200 relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-1 h-full bg-stone-800"></div>
-        
-        {/* 班別代碼輸入區 */}
-        <div className="mb-4">
-          <label className="block text-left text-stone-700 font-bold mb-2 flex items-center">
-            <Key size={16} className="mr-2 text-stone-500" /> 
-            班別代碼（必填，例如：5A）：
-          </label>
-          <input 
-            type="text" 
-            className="w-full p-3 bg-stone-50 border border-stone-300 rounded-lg focus:ring-2 focus:ring-stone-500 focus:outline-none uppercase font-bold text-stone-800 tracking-wider"
-            placeholder="請輸入班別代碼 (例如: 5A)"
-            value={classCode}
-            onChange={(e) => setClassCode(e.target.value)}
-            disabled={!authUser}
-          />
-        </div>
+        // --- 題庫 ---
+        const QUESTIONS = [
+            {
+                question: "【情境一】穿越大唐：你突然穿越到唐代長安，身上只有十文錢，你會先做什麼？",
+                options: [
+                    { text: "找一個制高點觀察地形，思考長遠生計。", role: 'RED' },
+                    { text: "去舊書攤或當鋪尋找有沒有值錢的古籍。", role: 'GREEN' },
+                    { text: "去茶館聽人議論，快速打探當下的政局情報。", role: 'BLUE' },
+                    { text: "買塊驚堂木，在街頭說書賺取第一桶金。", role: 'ORANGE' },
+                    { text: "把十文錢仔細藏好，並記錄下今天的開支。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境二】出使西域：如果皇帝派你們團隊出使西域，你覺得自己最適合擔當什麼任務？",
+                options: [
+                    { text: "拿著通關文牒，負責與各國君主交涉的使臣。", role: 'RED' },
+                    { text: "走在最前面探路，尋找隱密水源與綠洲的斥候。", role: 'GREEN' },
+                    { text: "負責管理團隊輜重，精打細算的帳房先生。", role: 'BLUE' },
+                    { text: "負責記錄沿途風土人情，編寫《西域記》的書記官。", role: 'ORANGE' },
+                    { text: "負責每天檢查駱駝裝備，確保物資無缺的後勤。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境三】破解奇案：長安城發生了一宗懸案，作為大理寺少卿，你習慣從哪裡著手？",
+                options: [
+                    { text: "召集所有捕快，分配搜查任務並掌控全局。", role: 'RED' },
+                    { text: "親自前往案發現場，仔細尋找一絲一毫的蛛絲馬跡。", role: 'GREEN' },
+                    { text: "翻閱過去十年的卷宗，尋找相似手法的舊案。", role: 'BLUE' },
+                    { text: "根據現有線索，推理並完整寫下犯案過程的奏摺。", role: 'ORANGE' },
+                    { text: "反覆核對證人口供的先後次序，找出邏輯上的微小矛盾。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境四】古籍修復：在皇家藏書閣發現一本殘缺不全的孤本，你會選擇做什麼？",
+                options: [
+                    { text: "決定修復計劃的優先順序，協調各部門合作。", role: 'RED' },
+                    { text: "前往深山古剎尋找可能留存的另一半殘卷。", role: 'GREEN' },
+                    { text: "查閱其他學者對這本書的評論與引用。", role: 'BLUE' },
+                    { text: "為這本書寫一篇精彩的導言，介紹它的學術價值。", role: 'ORANGE' },
+                    { text: "一字一句核對殘卷上的避諱字與錯別字。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境五】籌辦雅集：你要舉辦一場以「古代遊戲」為主題的文人雅集，你會主導哪個環節？",
+                options: [
+                    { text: "發送英雄帖，決定聚會的整體流程與主題。", role: 'RED' },
+                    { text: "四處蒐羅最罕見、最古老的古代棋具供賓客把玩。", role: 'GREEN' },
+                    { text: "分析各個遊戲的歷史演變，整理成一套遊戲名錄。", role: 'BLUE' },
+                    { text: "在宴席上向賓客引經據典地講述每個遊戲的故事。", role: 'ORANGE' },
+                    { text: "確保場地佈置、茶水供應、活動時間準確無誤。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境六】太學爭執：團隊中兩位門客因為對某個歷史事件的解讀不同而發生爭論，你會？",
+                options: [
+                    { text: "制止爭吵，提醒大家以大局為重，並做出最終裁決。", role: 'RED' },
+                    { text: "親自跑一趟藏書閣，找出最原始的史料來證明誰對誰錯。", role: 'GREEN' },
+                    { text: "客觀分析兩人的觀點，梳理邏輯以尋找共識。", role: 'BLUE' },
+                    { text: "將兩人的觀點融合，寫成一篇兼論雙方優缺點的文章。", role: 'ORANGE' },
+                    { text: "翻出太學的辯論制度，要求他們按規矩逐一發言。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境七】科舉死線：明天就是繳交科舉試卷的死線（Deadline），但時間不夠了，你優先搶救什麼？",
+                options: [
+                    { text: "重新分配剩下時間，果斷放棄次要部分，保住主結構。", role: 'RED' },
+                    { text: "堅持鑽研那一個尚未找到完美證據的關鍵史料。", role: 'GREEN' },
+                    { text: "把現有零散的資料快速歸納成幾個有邏輯的要點。", role: 'BLUE' },
+                    { text: "全力修飾已經寫好的段落，確保文筆優美、氣勢磅礴。", role: 'ORANGE' },
+                    { text: "檢查已經完成的部分有沒有錯別字和犯了皇室避諱。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境八】編纂四庫：面對成千上萬卷雜亂無章的《四庫全書》草稿，你的第一反應是？",
+                options: [
+                    { text: "制定分類標準，指揮數百名書生分頭工作。", role: 'RED' },
+                    { text: "興奮地在草稿堆中尋找被世人遺忘的奇書孤本。", role: 'GREEN' },
+                    { text: "建立一套索引目錄系統，釐清各書之間的關聯。", role: 'BLUE' },
+                    { text: "為這些草稿潤飾，將晦澀的文字改寫得通俗易懂。", role: 'ORANGE' },
+                    { text: "制定嚴格的校對排版格式，確保每一頁字數行距統一。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境九】面聖奏對：你們的小組終於要向皇帝（評判）匯報研究成果，你最擅長？",
+                options: [
+                    { text: "作為主講人，自信淡定地匯報團隊的整體策略與價值。", role: 'RED' },
+                    { text: "展示團隊千辛萬苦考證出來的罕見出土文物與圖鑑。", role: 'GREEN' },
+                    { text: "用清晰的數據與圖表，有條理地證明前人觀點的錯誤。", role: 'BLUE' },
+                    { text: "用極具感染力的演講技巧，將歷史故事講得引人入勝。", role: 'ORANGE' },
+                    { text: "確保呈上去的奏摺完美無瑕，格式完全符合皇家最高規範。", role: 'PURPLE' }
+                ]
+            },
+            {
+                question: "【情境十】修史之志：這次參加《理大青年史學獎》，對你來說最大的成就感來源是？",
+                options: [
+                    { text: "帶領團隊克服萬難，最終拿下一份榮耀。", role: 'RED' },
+                    { text: "發現了一個連老師或維基百科都不知道的冷門史實。", role: 'GREEN' },
+                    { text: "學會了像大學生一樣使用資料庫，看懂專業的學術論文。", role: 'BLUE' },
+                    { text: "寫出了一篇連自己都覺得文筆流暢、論述精彩的文章。", role: 'ORANGE' },
+                    { text: "交出了一份排版完美、註釋格式零失誤的專業文獻。", role: 'PURPLE' }
+                ]
+            }
+        ];
 
-        {/* 學生姓名輸入區 */}
-        <div className="mb-2">
-          <label className="block text-left text-stone-700 font-bold mb-2 flex items-center">
-            <User size={16} className="mr-2 text-stone-500" />
-            生員姓名（老師查看榜單可留空）：
-          </label>
-          <div className="flex gap-2">
-            <input 
-              type="text" 
-              className="flex-1 p-3 bg-stone-50 border border-stone-300 rounded-lg focus:ring-2 focus:ring-stone-500 focus:outline-none"
-              placeholder="例如：陳大文"
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && startTest()}
-              disabled={!authUser}
-            />
-            <button 
-              onClick={startTest}
-              disabled={!authUser}
-              className="bg-stone-800 hover:bg-stone-900 text-white font-bold py-3 px-6 rounded-lg transition-transform active:scale-95 flex items-center disabled:opacity-50 shadow-md"
-            >
-              抽籤 <ArrowRight size={18} className="ml-2" />
-            </button>
-          </div>
-        </div>
-        
-        <p className="text-xs text-stone-500 text-left mt-3">
-          💡 提示：使用相同姓名重新測驗，會自動覆蓋舊紀錄。
-        </p>
-        {!authUser && <p className="text-xs text-amber-600 mt-2 text-left">正在連接雲端陣列，請稍候...</p>}
-      </div>
-      
-      <button 
-        onClick={viewClassBoard}
-        className="mt-8 text-stone-500 hover:text-stone-800 underline flex items-center justify-center mx-auto transition-colors"
-      >
-        <Users size={16} className="mr-1" /> 先生(老師)專用：輸入班別代碼後，點此查看該班實時榜單
-      </button>
-    </div>
-  );
-
-  const renderTest = () => {
-    const q = QUESTIONS[currentQuestion];
-    const shuffledOptions = getShuffledOptions(q.options);
-
-    return (
-      <div className="max-w-2xl mx-auto animate-fade-in">
-        <div className="mb-6 flex justify-between items-center text-stone-500 text-sm font-bold">
-          <span>試煉：{currentQuestion + 1} / {QUESTIONS.length}</span>
-          <div className="flex gap-1 flex-1 ml-4">
-            {QUESTIONS.map((_, idx) => (
-              <div key={idx} className={`h-2 flex-1 rounded-full transition-colors duration-300 ${idx <= currentQuestion ? 'bg-stone-800' : 'bg-stone-200'}`} />
-            ))}
-          </div>
-        </div>
-
-        <h2 className="text-2xl font-bold text-stone-800 mb-6 leading-relaxed">
-          {q.question}
-        </h2>
-
-        <div className="space-y-3">
-          {shuffledOptions.map((opt, idx) => (
-            <button
-              key={idx}
-              onClick={() => handleAnswer(opt.role)}
-              className="w-full text-left p-4 bg-white hover:bg-stone-50 border-2 border-stone-200 hover:border-stone-400 rounded-xl transition-all hover:shadow-md font-medium text-stone-700"
-            >
-              {opt.text}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  };
-
-  const renderResult = () => {
-    const RoleIcon = userRole.icon;
-    return (
-      <div className="max-w-xl mx-auto text-center animate-fade-in">
-        {isSyncing ? (
-          <div className="py-20">
-            <RefreshCw size={40} className="animate-spin text-stone-400 mx-auto mb-4" />
-            <p className="text-stone-600 font-bold">正在將您的命盤上傳至【{classCode.toUpperCase()}】班的雲端...</p>
-          </div>
-        ) : (
-          <>
-            <h2 className="text-2xl font-bold text-stone-500 mb-2">天機揭曉</h2>
-            <h1 className="text-3xl font-bold text-stone-800 mb-8">{userName}，你的專屬印記是：</h1>
+        function App() {
+            const [step, setStep] = useState('intro');
+            const [classCode, setClassCode] = useState('');
+            const [userName, setUserName] = useState('');
+            const [currentQuestion, setCurrentQuestion] = useState(0);
+            const [scores, setScores] = useState({ RED: 0, GREEN: 0, BLUE: 0, ORANGE: 0, PURPLE: 0 });
+            const [userRole, setUserRole] = useState(null);
             
-            <div className={`p-8 rounded-2xl border-4 ${userRole.border} ${userRole.bgLight} shadow-2xl relative overflow-hidden transform hover:scale-105 transition-transform duration-500`}>
-              <div className={`absolute -right-10 -top-10 opacity-10 ${userRole.text}`}>
-                <RoleIcon size={200} />
-              </div>
-              
-              <div className={`inline-flex p-4 rounded-full ${userRole.color} text-white mb-4 relative z-10 shadow-lg`}>
-                <RoleIcon size={48} />
-              </div>
-              
-              <h2 className={`text-3xl font-bold ${userRole.text} mb-2 relative z-10`} style={{ fontFamily: '"Kaiti", "STKaiti", serif' }}>
-                {userRole.name}
-              </h2>
-              <div className={`h-1 w-16 ${userRole.color} mx-auto my-4 relative z-10 opacity-50`}></div>
-              <p className="text-stone-700 text-lg font-medium relative z-10 leading-relaxed">
-                {userRole.desc}
-              </p>
-            </div>
+            // 雲端與資料狀態
+            const [authUser, setAuthUser] = useState(null);
+            const [classResults, setClassResults] = useState([]);
+            const [isSyncing, setIsSyncing] = useState(false);
 
-            <div className="mt-8 flex flex-col md:flex-row justify-center gap-4">
-              <button 
-                onClick={resetTest}
-                className="px-6 py-4 bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold rounded-lg transition-colors flex items-center justify-center shadow"
-              >
-                <RefreshCw size={18} className="mr-2" /> 重新測驗
-              </button>
-              <button 
-                onClick={() => setStep('groupView')}
-                className="px-8 py-4 bg-stone-800 hover:bg-stone-900 text-white font-bold rounded-lg transition-colors flex items-center justify-center shadow-lg transform hover:-translate-y-1"
-              >
-                查看 {classCode.toUpperCase()} 班實時榜單 <Users size={20} className="ml-2" />
-              </button>
-            </div>
-          </>
-        )}
-      </div>
-    );
-  };
+            // 初始化 Firebase 驗證 (僅在有填寫 Config 時)
+            useEffect(() => {
+                if (!isCloudEnabled || !auth) return;
+                const initAuth = async () => {
+                    try {
+                        await signInAnonymously(auth);
+                    } catch (error) {
+                        console.error("登入失敗:", error);
+                    }
+                };
+                initAuth();
+                
+                const unsubscribe = onAuthStateChanged(auth, (user) => {
+                    setAuthUser(user);
+                });
+                return () => unsubscribe();
+            }, []);
 
-  const renderGroupView = () => (
-    <div className="max-w-4xl mx-auto animate-fade-in">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
-        <div>
-          <h2 className="text-3xl font-bold text-stone-800 flex items-center" style={{ fontFamily: '"Kaiti", "STKaiti", serif' }}>
-            生員英雄榜 
-            <span className="ml-3 px-3 py-1 bg-stone-800 text-white text-lg rounded-md shadow">
-              班別：{classCode.toUpperCase()}
-            </span>
-          </h2>
-          <div className="flex items-center mt-2">
-            <span className="text-sm bg-emerald-100 text-emerald-700 px-3 py-1 rounded-full border border-emerald-200 flex items-center">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 mr-2 animate-pulse"></span>
-              實時連線中，目前共 {classResults.length} 人
-            </span>
-          </div>
-        </div>
-        <button onClick={() => setStep('intro')} className="text-stone-500 hover:text-stone-800 flex items-center underline font-medium">
-          <RefreshCw size={16} className="mr-1" /> 返回大廳 / 更換班別
-        </button>
-      </div>
+            // 實時監聽指定「班別代碼」的資料
+            useEffect(() => {
+                if (step === 'test' || !classCode.trim()) return;
 
-      <div className="bg-white p-6 rounded-xl shadow-md border border-stone-200">
-        <p className="text-stone-600 mb-6 bg-amber-50 p-4 rounded-lg border border-amber-200 font-medium leading-relaxed">
-          💡 <span className="font-bold">老師指引：</span>請將此畫面投影。學生輸入【{classCode.toUpperCase()}】並完成測驗後，名字會自動浮現。<br/>
-          <span className="text-red-600 font-bold">分組規則：請同學自由尋找夥伴，組成 4-5 人小組，且一組內必須盡量包含「五種不同顏色」！</span>
-        </p>
+                if (isCloudEnabled && authUser && db) {
+                    const safeClassCode = classCode.trim().toUpperCase();
+                    const collectionName = `studentResults_${safeClassCode}`;
+                    const resultsRef = collection(db, 'artifacts', APP_ID, 'public', 'data', collectionName);
+                    
+                    const unsubscribe = onSnapshot(resultsRef, (snapshot) => {
+                        const results = [];
+                        snapshot.forEach((doc) => {
+                            results.push(doc.data());
+                        });
+                        results.sort((a, b) => a.timestamp - b.timestamp);
+                        setClassResults(results);
+                    }, (error) => {
+                        console.error("讀取雲端資料失敗:", error);
+                    });
+                    return () => unsubscribe();
+                } else if (!isCloudEnabled) {
+                    // 單機模式：僅依照班別篩選現有本地記憶體內的資料
+                    const filtered = classResults.filter(r => r.classCode === classCode.trim().toUpperCase());
+                    setClassResults(filtered);
+                }
+            }, [authUser, classCode, step]);
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {classResults.map((res, idx) => {
-            const roleObj = ROLES[res.roleId] || ROLES.RED;
-            const Icon = roleObj.icon;
-            return (
-              <div key={idx} className={`p-4 rounded-lg border ${roleObj.border} ${roleObj.bgLight} flex items-center shadow-sm transform transition-all hover:scale-105 animate-fade-in`}>
-                <div className={`p-2 rounded-full ${roleObj.color} text-white mr-3`}>
-                  <Icon size={16} />
+            const getShuffledOptions = (options) => {
+                return [...options].sort(() => Math.random() - 0.5);
+            };
+
+            const startTest = () => {
+                if (classCode.trim() === '') {
+                    alert("請先輸入【班別代碼】，確保資料不會與其他班級混淆！");
+                    return;
+                }
+                if (userName.trim() === '') {
+                    alert("請填寫您的【生員姓名】！");
+                    return;
+                }
+                setStep('test');
+                setCurrentQuestion(0);
+                setScores({ RED: 0, GREEN: 0, BLUE: 0, ORANGE: 0, PURPLE: 0 });
+            };
+
+            const viewClassBoard = () => {
+                if (classCode.trim() === '') {
+                    alert("老師，請先輸入您要查看的【班別代碼】！");
+                    return;
+                }
+                setStep('groupView');
+            };
+
+            const handleAnswer = async (role) => {
+                const newScores = { ...scores, [role]: scores[role] + 1 };
+                setScores(newScores);
+
+                if (currentQuestion < QUESTIONS.length - 1) {
+                    setCurrentQuestion(currentQuestion + 1);
+                } else {
+                    let maxRole = 'RED';
+                    let maxScore = 0;
+                    Object.keys(newScores).forEach(r => {
+                        if (newScores[r] > maxScore) {
+                            maxScore = newScores[r];
+                            maxRole = r;
+                        } else if (newScores[r] === maxScore) {
+                            if (Math.random() > 0.5) maxRole = r;
+                        }
+                    });
+                    
+                    const resultRole = ROLES[maxRole];
+                    setUserRole(resultRole);
+                    
+                    const safeClassCode = classCode.trim().toUpperCase();
+                    const safeDocId = userName.trim();
+
+                    if (isCloudEnabled && authUser && db) {
+                        // 上傳雲端
+                        setIsSyncing(true);
+                        try {
+                            const collectionName = `studentResults_${safeClassCode}`;
+                            const docRef = doc(db, 'artifacts', APP_ID, 'public', 'data', collectionName, safeDocId);
+                            await setDoc(docRef, {
+                                name: safeDocId,
+                                roleId: maxRole,
+                                timestamp: Date.now(),
+                                classCode: safeClassCode
+                            });
+                        } catch (error) {
+                            console.error("上傳成績失敗:", error);
+                        }
+                        setIsSyncing(false);
+                    } else {
+                        // 單機模式儲存
+                        setClassResults(prev => {
+                            const filtered = prev.filter(p => p.name !== safeDocId);
+                            return [...filtered, { name: safeDocId, roleId: maxRole, timestamp: Date.now(), classCode: safeClassCode }];
+                        });
+                    }
+                    setStep('result');
+                }
+            };
+
+            const resetTest = () => {
+                setUserName('');
+                setStep('intro');
+            };
+
+            const renderIntro = () => (
+                <div className="text-center animate-fade-in">
+                    <div className="inline-flex items-center justify-center p-4 bg-stone-800 text-stone-100 rounded-full mb-6 shadow-xl relative">
+                        <i className="fa-solid fa-wand-magic-sparkles" style={{fontSize: '40px'}}></i>
+                        <div className={`absolute -top-2 -right-2 ${isCloudEnabled ? 'bg-emerald-500' : 'bg-red-500'} text-white text-[10px] px-2 py-1 rounded-full font-bold shadow animate-pulse flex items-center`}>
+                            <i className="fa-solid fa-cloud mr-1"></i> 
+                            {isCloudEnabled ? '雲端連線中' : '單機模式'}
+                        </div>
+                    </div>
+                    <h1 className="text-4xl md:text-5xl font-bold tracking-wider text-stone-800 mb-4" style={{ fontFamily: '"Kaiti", "STKaiti", serif' }}>
+                        理大青年史學獎：英雄帖
+                    </h1>
+                    <p className="text-stone-600 text-lg mb-8 max-w-xl mx-auto leading-relaxed">
+                        寫作歷史論文需要團隊合作。請輸入您的班別代碼與姓名，完成測驗後找出你的專屬功能印記。
+                    </p>
+                    
+                    <div className="max-w-md mx-auto bg-white p-6 rounded-xl shadow-md border border-stone-200 relative overflow-hidden">
+                        <div className="absolute top-0 left-0 w-1 h-full bg-stone-800"></div>
+                        
+                        <div className="mb-4">
+                            <label className="block text-left text-stone-700 font-bold mb-2 flex items-center">
+                                <i className="fa-solid fa-key mr-2 text-stone-500"></i>
+                                班別代碼（必填，例如：5A）：
+                            </label>
+                            <input 
+                                type="text" 
+                                className="w-full p-3 bg-stone-50 border border-stone-300 rounded-lg focus:ring-2 focus:ring-stone-500 focus:outline-none uppercase font-bold text-stone-800 tracking-wider"
+                                placeholder="請輸入班別代碼 (例如: 5A)"
+                                value={classCode}
+                                onChange={(e) => setClassCode(e.target.value)}
+                            />
+                        </div>
+
+                        <div className="mb-2">
+                            <label className="block text-left text-stone-700 font-bold mb-2 flex items-center">
+                                <i className="fa-solid fa-user mr-2 text-stone-500"></i>
+                                生員姓名（老師查看榜單可留空）：
+                            </label>
+                            <div className="flex gap-2">
+                                <input 
+                                    type="text" 
+                                    className="flex-1 p-3 bg-stone-50 border border-stone-300 rounded-lg focus:ring-2 focus:ring-stone-500 focus:outline-none"
+                                    placeholder="例如：陳大文"
+                                    value={userName}
+                                    onChange={(e) => setUserName(e.target.value)}
+                                    onKeyDown={(e) => e.key === 'Enter' && startTest()}
+                                />
+                                <button 
+                                    onClick={startTest}
+                                    className="bg-stone-800 hover:bg-stone-900 text-white font-bold py-3 px-6 rounded-lg transition-transform active:scale-95 flex items-center shadow-md"
+                                >
+                                    抽籤 <i className="fa-solid fa-arrow-right ml-2"></i>
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <p className="text-xs text-stone-500 text-left mt-3">
+                            💡 提示：使用相同姓名重新測驗，會自動覆蓋舊紀錄。
+                        </p>
+                        
+                        {!isCloudEnabled && (
+                            <div className="mt-3 p-2 bg-red-50 rounded border border-red-200">
+                                <p className="text-xs text-red-600 text-left font-bold">
+                                    ⚠️ 目前為單機測試模式（資料僅存在本機，關閉網頁即消失）。若要全班跨 iPad 連線，請老師開啟 index.html 並填入 Firebase 配置碼。
+                                </p>
+                            </div>
+                        )}
+                    </div>
+                    
+                    <button 
+                        onClick={viewClassBoard}
+                        className="mt-8 text-stone-500 hover:text-stone-800 underline flex items-center justify-center mx-auto transition-colors"
+                    >
+                        <i className="fa-solid fa-users mr-2"></i> 先生(老師)專用：輸入班別後點此查看實時榜單
+                    </button>
                 </div>
-                <div>
-                  <div className="font-bold text-stone-800 text-lg">{res.name}</div>
-                  <div className={`text-xs font-bold ${roleObj.text}`}>{roleObj.name}</div>
-                </div>
-              </div>
             );
-          })}
-        </div>
-        
-        {classResults.length === 0 && (
-          <div className="text-center py-16">
-             <Cloud size={48} className="mx-auto text-stone-300 mb-4" />
-             <p className="text-stone-500 font-bold text-xl mb-2">【{classCode.toUpperCase()}】班的榜單尚無資料</p>
-             <p className="text-stone-400">等待同學輸入正確班別代碼並揭榜...</p>
-          </div>
-        )}
-      </div>
-    </div>
-  );
 
-  return (
-    <div className="min-h-screen bg-[#fdfbf7] text-stone-800 font-sans p-4 md:p-8 relative">
-      <div className="absolute inset-0 opacity-[0.03] pointer-events-none" style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'20\' height=\'20\' viewBox=\'0 0 20 20\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'%23000000\' fill-opacity=\'1\' fill-rule=\'evenodd\'%3E%3Ccircle cx=\'3\' cy=\'3\' r=\'3\'/%3E%3Ccircle cx=\'13\' cy=\'13\' r=\'3\'/%3E%3C/g%3E%3C/svg%3E")' }}></div>
-      <div className="relative z-10 pt-10">
-        {step === 'intro' && renderIntro()}
-        {step === 'test' && renderTest()}
-        {step === 'result' && renderResult()}
-        {step === 'groupView' && renderGroupView()}
-      </div>
-      <style dangerouslySetInnerHTML={{__html: `
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(10px); }
-          to { opacity: 1; transform: translateY(0); }
+            const renderTest = () => {
+                const q = QUESTIONS[currentQuestion];
+                const shuffledOptions = getShuffledOptions(q.options);
+
+                return (
+                    <div className="max-w-2xl mx-auto animate-fade-in">
+                        <div className="mb-6 flex justify-between items-center text-stone-500 text-sm font-bold">
+                            <span>試煉：{currentQuestion + 1} / {QUESTIONS.length}</span>
+                            <div className="flex gap-1 flex-1 ml-4">
+                                {QUESTIONS.map((_, idx) => (
+                                    <div key={idx} className={`h-2 flex-1 rounded-full transition-colors duration-300 ${idx <= currentQuestion ? 'bg-stone-800' : 'bg-stone-200'}`} />
+                                ))}
+                            </div>
+                        </div>
+
+                        <h2 className="text-2xl font-bold text-stone-800 mb-6 leading-relaxed">
+                            {q.question}
+                        </h2>
+
+                        <div className="space-y-3">
+                            {shuffledOptions.map((opt, idx) => (
+                                <button
+                                    key={idx}
+                                    onClick={() => handleAnswer(opt.role)}
+                                    className="w-full text-left p-4 bg-white hover:bg-stone-50 border-2 border-stone-200 hover:border-stone-400 rounded-xl transition-all hover:shadow-md font-medium text-stone-700"
+                                >
+                                    {opt.text}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+                );
+            };
+
+            const renderResult = () => {
+                return (
+                    <div className="max-w-xl mx-auto text-center animate-fade-in">
+                        {isSyncing ? (
+                            <div className="py-20">
+                                <i className="fa-solid fa-arrows-rotate animate-spin text-stone-400 mx-auto mb-4" style={{fontSize: '40px'}}></i>
+                                <p className="text-stone-600 font-bold">正在將您的命盤上傳至【{classCode.toUpperCase()}】班的雲端...</p>
+                            </div>
+                        ) : (
+                            <>
+                                <h2 className="text-2xl font-bold text-stone-500 mb-2">天機揭曉</h2>
+                                <h1 className="text-3xl font-bold text-stone-800 mb-8">{userName}，你的專屬印記是：</h1>
+                                
+                                <div className={`p-8 rounded-2xl border-4 ${userRole.border} ${userRole.bgLight} shadow-2xl relative overflow-hidden transform hover:scale-105 transition-transform duration-500`}>
+                                    <div className={`absolute -right-10 -top-10 opacity-10 ${userRole.text}`}>
+                                        <i className={userRole.iconClass} style={{fontSize: '200px'}}></i>
+                                    </div>
+                                    
+                                    <div className={`inline-flex p-4 rounded-full ${userRole.color} text-white mb-4 relative z-10 shadow-lg`}>
+                                        <i className={userRole.iconClass} style={{fontSize: '48px'}}></i>
+                                    </div>
+                                    
+                                    <h2 className={`text-3xl font-bold ${userRole.text} mb-2 relative z-10`} style={{ fontFamily: '"Kaiti", "STKaiti", serif' }}>
+                                        {userRole.name}
+                                    </h2>
+                                    <div className={`h-1 w-16 ${userRole.color} mx-auto my-4 relative z-10 opacity-50`}></div>
+                                    <p className="text-stone-700 text-lg font-medium relative z-10 leading-relaxed">
+                                        {userRole.desc}
+                                    </p>
+                                </div>
+
+                                <div className="mt-8 flex flex-col md:flex-row justify-center gap-4">
+                                    <button 
+                                        onClick={resetTest}
+                                        className="px-6 py-4 bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold rounded-lg transition-colors flex items-center justify-center shadow"
+                                    >
+                                        <i className="fa-solid fa-arrows-rotate mr-2"></i> 重新測驗
+                                    </button>
+                                    <button 
+                                        onClick={() => setStep('groupView')}
+                                        className="px-8 py-4 bg-stone-800 hover:bg-stone-900 text-white font-bold rounded-lg transition-colors flex items-center justify-center shadow-lg transform hover:-translate-y-1"
+                                    >
+                                        查看 {classCode.toUpperCase()} 班實時榜單 <i className="fa-solid fa-users ml-2"></i>
+                                    </button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                );
+            };
+
+            const renderGroupView = () => (
+                <div className="max-w-4xl mx-auto animate-fade-in">
+                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
+                        <div>
+                            <h2 className="text-3xl font-bold text-stone-800 flex items-center" style={{ fontFamily: '"Kaiti", "STKaiti", serif' }}>
+                                生員英雄榜 
+                                <span className="ml-3 px-3 py-1 bg-stone-800 text-white text-lg rounded-md shadow">
+                                    班別：{classCode.toUpperCase()}
+                                </span>
+                            </h2>
+                            <div className="flex items-center mt-2">
+                                <span className={`text-sm ${isCloudEnabled ? 'bg-emerald-100 text-emerald-700 border-emerald-200' : 'bg-red-100 text-red-700 border-red-200'} px-3 py-1 rounded-full border flex items-center`}>
+                                    <span className={`w-2 h-2 rounded-full ${isCloudEnabled ? 'bg-emerald-500' : 'bg-red-500'} mr-2 animate-pulse`}></span>
+                                    {isCloudEnabled ? `實時連線中，目前共 ${classResults.length} 人` : `單機模式，目前共 ${classResults.length} 人`}
+                                </span>
+                            </div>
+                        </div>
+                        <button onClick={() => setStep('intro')} className="text-stone-500 hover:text-stone-800 flex items-center underline font-medium">
+                            <i className="fa-solid fa-arrows-rotate mr-2"></i> 返回大廳 / 更換班別
+                        </button>
+                    </div>
+
+                    <div className="bg-white p-6 rounded-xl shadow-md border border-stone-200">
+                        <p className="text-stone-600 mb-6 bg-amber-50 p-4 rounded-lg border border-amber-200 font-medium leading-relaxed">
+                            💡 <span className="font-bold">老師指引：</span>請將此畫面投影。學生輸入【{classCode.toUpperCase()}】並完成測驗後，名字會自動浮現。<br/>
+                            <span className="text-red-600 font-bold">分組規則：請同學自由尋找夥伴，組成 4-5 人小組，且一組內必須盡量包含「五種不同顏色」！</span>
+                        </p>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                            {classResults.map((res, idx) => {
+                                const roleObj = ROLES[res.roleId] || ROLES.RED;
+                                return (
+                                    <div key={idx} className={`p-4 rounded-lg border ${roleObj.border} ${roleObj.bgLight} flex items-center shadow-sm transform transition-all hover:scale-105 animate-fade-in`}>
+                                        <div className={`p-3 rounded-full ${roleObj.color} text-white mr-3 flex items-center justify-center w-10 h-10`}>
+                                            <i className={roleObj.iconClass} style={{fontSize: '16px'}}></i>
+                                        </div>
+                                        <div>
+                                            <div className="font-bold text-stone-800 text-lg">{res.name}</div>
+                                            <div className={`text-xs font-bold ${roleObj.text}`}>{roleObj.name}</div>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        
+                        {classResults.length === 0 && (
+                            <div className="text-center py-16">
+                                <i className="fa-solid fa-cloud text-stone-300 mb-4" style={{fontSize: '48px'}}></i>
+                                <p className="text-stone-500 font-bold text-xl mb-2">【{classCode.toUpperCase()}】班的榜單尚無資料</p>
+                                <p className="text-stone-400">等待同學輸入正確班別代碼並揭榜...</p>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="min-h-screen bg-[#fdfbf7] text-stone-800 font-sans p-4 md:p-8 relative">
+                    <div className="absolute inset-0 opacity-[0.03] pointer-events-none" style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'20\' height=\'20\' viewBox=\'0 0 20 20\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cg fill=\'%23000000\' fill-opacity=\'1\' fill-rule=\'evenodd\'%3E%3Ccircle cx=\'3\' cy=\'3\' r=\'3\'/%3E%3Ccircle cx=\'13\' cy=\'13\' r=\'3\'/%3E%3C/g%3E%3C/svg%3E")' }}></div>
+                    <div className="relative z-10 pt-10">
+                        {step === 'intro' && renderIntro()}
+                        {step === 'test' && renderTest()}
+                        {step === 'result' && renderResult()}
+                        {step === 'groupView' && renderGroupView()}
+                    </div>
+                    <style dangerouslySetInnerHTML={{__html: `
+                        @keyframes fadeIn {
+                            from { opacity: 0; transform: translateY(10px); }
+                            to { opacity: 1; transform: translateY(0); }
+                        }
+                        .animate-fade-in {
+                            animation: fadeIn 0.4s ease-out forwards;
+                        }
+                    `}} />
+                </div>
+            );
         }
-        .animate-fade-in {
-          animation: fadeIn 0.4s ease-out forwards;
-        }
-      `}} />
-    </div>
-  );
-}
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
